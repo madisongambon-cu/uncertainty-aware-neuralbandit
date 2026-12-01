@@ -23,11 +23,11 @@ Our results suggest that MC dropout uncertainty bonuses do not consistently impr
 
 A contextual bandit algorithm repeatedly observes a context, selects an action, and receives a reward associated with that action.
 
-At each interaction round \(t\):
+At each interaction round $t$:
 
-1. The environment provides a context \(x_t\).
-2. The algorithm selects an action \(a_t\).
-3. The environment returns a reward \(r_t\).
+1. The environment provides a context $x_t$.
+2. The algorithm selects an action $a_t$.
+3. The environment returns a reward $r_t$.
 4. The algorithm updates its policy using the observed feedback.
 
 Unlike supervised learning, the algorithm only observes the reward for the selected action.
@@ -51,36 +51,36 @@ A limitation motivating this work is that fixed exploration does not explicitly 
 
 We investigate Monte Carlo dropout as a computationally accessible approach to approximate predictive uncertainty.
 
-For each action, we perform \(M=20\) stochastic forward passes with dropout enabled.
+For each action, we perform $M=20$ stochastic forward passes with dropout enabled.
 
 The predicted mean reward is
 
-\[
+```math
 \mu_a = \frac{1}{M}\sum_{m=1}^{M}\hat r_a^{(m)}
-\]
+```
 
 and the estimated uncertainty is
 
-\[
+```math
 \sigma_a =
 \sqrt{
 \frac{1}{M}
 \sum_{m=1}^{M}
 (\hat r_a^{(m)}-\mu_a)^2
-}.
-\]
+}
+```
 
 Action scores incorporate an uncertainty bonus:
 
-\[
+```math
 S(a)=\mu_a+\alpha\sigma_a
-\]
+```
 
-where \(\alpha\) controls the strength of uncertainty-guided exploration.
+where $\alpha$ controls the strength of uncertainty-guided exploration.
 
 The method also retains a small probability of random exploration.
 
-We evaluate \(\alpha\in\{0,1,3,5\}\), with \(\alpha=0\) serving as a dropout-only control.
+We evaluate $\alpha\in\{0,1,3,5\}$, with $\alpha=0$ serving as a dropout-only control.
 
 ## 3. Dataset and Preprocessing
 
@@ -105,19 +105,19 @@ Each observation provides a context and an associated forest-cover label.
 
 The reward is defined as
 
-\[
+```math
 r_t=\mathbb{1}(a_t=y_t)
-\]
+```
 
-where \(a_t\) is the selected action and \(y_t\) is the correct class.
+where $a_t$ is the selected action and $y_t$ is the correct class.
 
 The algorithm receives only the reward corresponding to its chosen action during training.
 
 Cumulative oracle regret is calculated relative to a perfect-label oracle:
 
-\[
-R_T=\sum_{t=1}^{T}(1-r_t).
-\]
+```math
+R_T=\sum_{t=1}^{T}(1-r_t)
+```
 
 This evaluation metric should not be interpreted as identical to the regret benchmark used in the original publication.
 
@@ -169,7 +169,7 @@ The main evaluation uses:
 We conduct three sets of experiments:
 
 1. Stationary multi-seed comparison of NeuralBandit1, NeuralBandit2, and MC dropout variants.
-2. Uncertainty-strength ablation over four values of \(\alpha\).
+2. Uncertainty-strength ablation over four values of $\alpha$.
 3. Non-stationary evaluation with an abrupt synthetic reward-mapping change.
 
 ## 6. Results
@@ -182,8 +182,8 @@ Results are averaged across three random seeds.
 |---|---:|---:|---:|---:|
 | NeuralBandit1 | **42.39%** | 1.91 pp | **5,761** | 14.81 s |
 | NeuralBandit2 | 41.68% | 2.70 pp | 5,832 | 39.89 s |
-| MC Dropout (\(\alpha=0\)) | 42.04% | 1.84 pp | 5,795.67 | 119.58 s |
-| MC Dropout (\(\alpha=1\)) | 42.05% | 1.56 pp | 5,795.33 | 118.45 s |
+| MC Dropout ($\alpha=0$) | 42.04% | 1.84 pp | 5,795.67 | 119.58 s |
+| MC Dropout ($\alpha=1$) | 42.05% | 1.56 pp | 5,795.33 | 118.45 s |
 
 NeuralBandit1 achieved the highest mean online accuracy and lowest mean oracle regret.
 
@@ -216,15 +216,15 @@ To test adaptation to changing reward conditions, we introduce a synthetic conce
 
 Before the shift, the original class determines the rewarding action. After the shift, the rewarding action becomes
 
-\[
-y'_t=(y_t+1)\bmod 7.
-\]
+```math
+y'_t=(y_t+1)\bmod 7
+```
 
 | Algorithm | Overall accuracy | Post-shift accuracy | Final 1,000 accuracy |
 |---|---:|---:|---:|
 | NeuralBandit1 | **39.69%** | 41.67% | 46.80% |
-| MC Dropout (\(\alpha=0\)) | 39.54% | **42.05%** | 46.80% |
-| MC Dropout (\(\alpha=1\)) | 39.37% | 41.74% | 46.83% |
+| MC Dropout ($\alpha=0$) | 39.54% | **42.05%** | 46.80% |
+| MC Dropout ($\alpha=1$) | 39.37% | 41.74% | 46.83% |
 
 All three methods experienced a substantial accuracy decline following the concept shift, followed by gradual recovery.
 
