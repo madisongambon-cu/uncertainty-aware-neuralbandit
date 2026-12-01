@@ -1,0 +1,1037 @@
+
+\documentclass[sigconf,nonacm]{acmart}
+% Packages for figures and tables
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\title{Revisiting Neural Contextual Bandits:
+Evaluating Uncertainty-Aware Exploration with Monte Carlo Dropout}
+
+\author{Madison Gambon}
+\affiliation{%
+  \institution{Columbia University}
+  \city{New York}
+  \state{New York}
+  \country{USA}
+}
+\email{}
+
+\begin{document}
+
+\begin{abstract}
+Contextual bandit algorithms must balance exploration and
+exploitation while learning from partial reward feedback.
+Allesiardo et al.'s Neural Networks Committee addresses
+this problem using action-specific neural reward estimators
+and adaptive model selection. However, fixed exploration
+strategies do not explicitly incorporate predictive
+uncertainty. This study investigates whether Monte Carlo
+(MC) dropout can improve neural contextual bandit learning
+by estimating uncertainty through stochastic forward
+passes and incorporating an uncertainty bonus into action
+selection.
+
+We implement NeuralBandit1, a reduced-scale NeuralBandit2
+committee using EXP3, and an uncertainty-aware extension.
+Experiments on the UCI Covertype dataset evaluate online
+reward, cumulative oracle regret, computational cost,
+uncertainty strength, and adaptation to synthetic concept
+drift. Across three random seeds and 10,000 interaction
+rounds, NeuralBandit1 achieves 42.39\% mean
+accuracy, compared with 42.05\% for uncertainty-
+aware MC dropout and 41.68\% for the committee.
+A dataset-informed majority-class baseline
+outperforms all neural methods, achieving
+48.55\% accuracy. MC dropout requires approximately eight times the runtime of the NeuralBandit1 baseline. Additional experiments show no consistent adaptation advantage following an abrupt
+reward-mapping change.
+
+These results suggest that dropout-based uncertainty
+estimation does not necessarily translate into more
+effective exploration, highlighting the importance of
+uncertainty calibration and computational efficiency
+in neural contextual bandits.
+\end{abstract}
+
+\keywords{Contextual Bandits, Deep Learning,
+Monte Carlo Dropout, Uncertainty Estimation,
+Exploration--Exploitation, Non-Stationarity}
+
+\maketitle
+
+\section{Introduction}
+
+Contextual bandit algorithms provide a framework for
+sequential decision-making in environments where an agent
+must select actions based on observed contextual
+information while receiving feedback only for the chosen
+action. Such problems arise in recommendation systems,
+online advertising, personalized interventions, and
+adaptive resource allocation. Unlike traditional
+supervised learning, contextual bandit algorithms cannot
+directly observe the rewards associated with actions
+they did not select. Consequently, they must balance
+exploitation of currently promising actions with
+exploration of alternatives that may yield higher
+long-term rewards.
+
+Neural networks offer a flexible approach to modeling
+complex relationships between contextual features and
+expected rewards. In particular, Allesiardo et al.~\cite{allesiardo2014committee} proposed a Neural Networks Committee for the contextual bandit problem, introducing neural reward estimators and an adaptive committee mechanism. Their approach demonstrates how neural architectures can be incorporated
+into online decision-making, while committee-based
+selection provides a mechanism for adapting among
+alternative model configurations.
+
+Despite these advantages, a fundamental challenge remains:
+neural reward predictions do not necessarily provide
+reliable information about model uncertainty. Conventional
+exploration strategies may allocate exploration
+probability independently of whether the model is
+confident or uncertain about a particular action.
+This motivates the investigation of uncertainty-aware
+exploration strategies that explicitly incorporate
+predictive variability into action selection.
+
+Monte Carlo (MC) dropout provides a practical approach
+to approximate predictive uncertainty in neural networks.
+By retaining dropout during inference and performing
+multiple stochastic forward passes, MC dropout produces
+a distribution of predictions from which both an
+estimated mean and a measure of variability can be
+calculated. Such uncertainty estimates can be incorporated
+into upper-confidence-bound-style action-selection rules,
+potentially directing exploration toward actions whose
+rewards are less certain.
+
+However, the practical value of this approach is not
+guaranteed. Predictive variability may be poorly
+calibrated, uncertainty bonuses may encourage exploration
+of low-reward actions, and repeated stochastic inference
+introduces computational overhead. These considerations
+are especially important in online learning, where
+action selection and model updates occur repeatedly.
+
+This study investigates whether MC dropout-based
+uncertainty-aware exploration improves neural contextual
+bandit performance relative to fixed exploration.
+Building on the Neural Networks Committee framework,
+we implement action-specific neural reward estimators,
+a reduced-scale EXP3-based committee, and a dropout-based
+uncertainty-aware extension. We evaluate these methods
+using the UCI Covertype dataset under both stationary
+reward conditions and a synthetic non-stationary
+environment with an abrupt change in reward mapping.
+
+Our contributions are threefold. First, we provide
+implementations of NeuralBandit1 and a reduced-scale
+NeuralBandit2 committee for online contextual bandit
+learning. Second, we introduce an MC dropout extension
+that combines estimated reward and predictive uncertainty
+through a tunable exploration bonus. Third, we conduct
+multi-seed experiments, uncertainty-strength ablations,
+and non-stationary evaluations to assess accuracy,
+cumulative oracle regret, adaptation, and computational
+cost.
+
+The experimental results show that uncertainty-aware
+exploration does not consistently outperform simpler
+fixed-exploration methods under the evaluated conditions.
+These findings provide a practical examination of the
+trade-off between predictive uncertainty estimation
+and computational efficiency in neural contextual bandits.
+
+\section{Background and Related Work}
+\subsection{Contextual Bandit Learning}
+
+The contextual bandit problem is a sequential
+decision-making framework in which an agent observes
+contextual information, selects an action, and receives
+feedback only for the chosen action. At interaction
+round $t$, the agent observes a context vector
+$x_t \in \mathbb{R}^d$ and selects an action
+$a_t \in \mathcal{A}$, where $\mathcal{A}$ denotes
+the available action set. The environment then
+returns a reward $r_t$ associated with the
+selected action.
+
+The objective is to maximize cumulative reward
+over a horizon of $T$ interactions:
+
+\begin{equation}
+    \max_{\pi}
+    \mathbb{E}_{\pi}
+    \left[\sum_{t=1}^{T} r_t\right],
+\end{equation}
+
+where $\pi$ represents the agent's action-selection
+policy.
+
+Because rewards for unselected actions remain
+unobserved, the agent must balance exploration
+and exploitation. Exploration allows the agent
+to gather information about uncertain actions,
+while exploitation prioritizes actions predicted
+to produce higher rewards. This trade-off is
+central to contextual bandit learning.
+
+\subsection{Neural Contextual Bandits}
+
+Traditional contextual bandit algorithms often
+rely on linear reward models or assumptions about
+the relationship between context and expected
+reward. Neural networks provide a more flexible
+alternative by approximating nonlinear reward
+functions.
+
+Allesiardo et al.~\cite{allesiardo2014committee} introduced a Neural Networks Committee framework that uses neural reward estimators for contextual bandit learning.
+Their NeuralBandit1 approach maintains
+action-specific neural networks that predict
+the expected reward associated with each action.
+These estimates guide action selection while
+an exploration mechanism allows the algorithm
+to collect feedback about alternative actions.
+
+The NeuralBandit2 approach extends this framework
+by introducing a committee of neural bandit
+configurations. An EXP3-based mechanism \cite{auer2002nonstochastic} adaptively selects among committee members according to observed reward feedback.
+
+In this study, we implement NeuralBandit1 and
+a reduced-scale NeuralBandit2 committee with
+three network configurations. The committee
+serves as an additional comparison for evaluating
+the proposed uncertainty-aware extension.
+
+\subsection{Monte Carlo Dropout and Predictive Uncertainty}
+
+Standard neural network predictions provide
+estimated rewards but do not directly quantify
+confidence in those estimates. This limitation
+motivates uncertainty-aware exploration strategies
+that incorporate predictive variability into
+action selection.
+
+Monte Carlo dropout, introduced as a practical approximation to Bayesian inference by Gal and Ghahramani \cite{gal2016dropout}, estimates predictive uncertainty by retaining dropout during inference. Rather than producing a single deterministic prediction,
+the model performs multiple stochastic forward
+passes, each corresponding to a different
+dropout mask.
+
+For a given context-action pair, these stochastic
+predictions can be summarized using their mean
+and standard deviation. The mean approximates
+expected reward, while the standard deviation
+provides a proxy for predictive uncertainty.
+
+This approach motivates an
+upper-confidence-bound-style action score that
+combines predicted reward with an uncertainty
+bonus. Actions with greater predictive
+variability may receive higher exploration
+priority, potentially improving information
+gathering during online learning.
+
+However, MC dropout uncertainty estimates are
+not necessarily calibrated, and repeated
+stochastic inference increases computational
+cost. Consequently, whether uncertainty-aware
+exploration improves contextual bandit
+performance remains an empirical question.
+
+
+\section{Methodology}
+
+\subsection{Problem Formulation}
+
+We formulate the classification-based contextual
+bandit problem as a sequence of online interactions.
+At round $t$, the learner observes a context vector
+$x_t \in \mathbb{R}^{94}$ and selects an action
+$a_t \in \{0,\ldots,6\}$ corresponding to one of
+seven forest-cover classes. The environment returns
+a binary reward:
+
+\begin{equation}
+r_t = \mathbb{I}(a_t = y_t),
+\label{eq:reward}
+\end{equation}
+
+where $y_t$ denotes the correct class label and
+$\mathbb{I}(\cdot)$ is the indicator function.
+The learner observes only the reward associated
+with its selected action, rather than the full
+class label.
+
+The cumulative reward over $T$ interactions is
+
+\begin{equation}
+G_T = \sum_{t=1}^{T} r_t.
+\end{equation}
+
+We also report cumulative oracle regret relative
+to a hypothetical policy that always selects the
+correct class:
+
+\begin{equation}
+R_T = \sum_{t=1}^{T}(1-r_t)
+    = T-G_T.
+\label{eq:regret}
+\end{equation}
+
+This oracle-based metric measures the number of
+incorrect actions and is distinct from regret
+definitions based on the best realizable policy
+or comparator class.
+
+\subsection{NeuralBandit1 Baseline}
+
+The NeuralBandit1 baseline maintains a separate
+neural reward estimator for each available action.
+Each estimator receives the current context
+$x_t$ and predicts the expected reward associated
+with its corresponding action.
+
+Our implementation uses a single-hidden-layer
+feedforward neural network with sigmoid activation.
+The networks are trained online using stochastic
+gradient descent with learning rate $0.001$ and
+gradient clipping with maximum norm $1.0$.
+
+At each round, the algorithm selects an action
+using an $\epsilon$-greedy strategy. With
+probability $\epsilon=0.05$, an action is selected
+uniformly at random. Otherwise, the algorithm
+selects the action with the highest predicted
+reward.
+
+After observing the reward, the corresponding
+action-specific network is updated using the
+available feedback. This implementation serves
+as the primary fixed-exploration baseline.
+
+\subsection{NeuralBandit2 Committee}
+
+We implement a reduced-scale version of the
+NeuralBandit2 committee described by Allesiardo
+et al. The committee contains three NeuralBandit1
+configurations with hidden-layer widths of
+5, 25, and 50 neurons, respectively.
+
+Each committee member uses stochastic gradient
+descent with learning rate $0.001$. An EXP3-based
+mechanism maintains a probability distribution
+over committee members and adaptively selects
+which member determines the action at each round.
+
+The committee-level exploration coefficient is
+set to $\gamma_{\mathrm{model}}=0.1$, while
+action-level random exploration uses
+$\epsilon=0.05$.
+
+To account for the probability of observing the
+selected action, our implementation uses the
+marginal action-selection probability across
+committee members when calculating
+importance-weighted feedback.
+
+Because the committee contains only three
+configurations and includes implementation
+modifications, it should be interpreted as a
+reduced-scale adaptation rather than an exact
+reproduction of the original NeuralBandit2
+algorithm.
+
+\subsection{MC Dropout Uncertainty Estimation}
+
+Our proposed extension introduces Monte Carlo
+dropout into the action-specific neural reward
+estimators. Dropout is applied with probability
+$p=0.2$ and remains active during action
+selection.
+
+For each action $a$, we perform $M=20$
+stochastic forward passes using independently
+sampled dropout masks. Let
+$\hat{r}_a^{(m)}$ denote the predicted reward
+from stochastic pass $m$.
+
+The estimated mean reward is
+
+\begin{equation}
+\mu_a =
+\frac{1}{M}
+\sum_{m=1}^{M}
+\hat{r}_a^{(m)}.
+\label{eq:mc_mean}
+\end{equation}
+
+Predictive uncertainty is approximated using
+the standard deviation of the stochastic
+predictions:
+
+\begin{equation}
+\sigma_a =
+\sqrt{
+\frac{1}{M}
+\sum_{m=1}^{M}
+\left(
+\hat{r}_a^{(m)}-\mu_a
+\right)^2
+}.
+\label{eq:mc_std}
+\end{equation}
+
+The standard deviation serves as a practical
+proxy for predictive uncertainty rather than
+a formally calibrated posterior uncertainty
+estimate.
+
+\subsection{Uncertainty-Aware Action Selection}
+
+We incorporate predictive uncertainty through
+an upper-confidence-bound-style action score:
+
+\begin{equation}
+S(a) = \mu_a + \alpha \sigma_a,
+\label{eq:ucb_score}
+\end{equation}
+
+where $\alpha \geq 0$ controls the contribution
+of predictive uncertainty.
+
+With probability $1-\epsilon$, the algorithm
+selects the action maximizing $S(a)$. With
+probability $\epsilon=0.05$, it selects an
+action uniformly at random.
+
+When $\alpha=0$, action selection depends only
+on the mean MC dropout prediction, providing
+a dropout-only control. Positive values of
+$\alpha$ prioritize actions with greater
+estimated predictive variability.
+
+We evaluate
+$\alpha \in \{0,1,3,5\}$
+to investigate the sensitivity of online
+performance to uncertainty strength.
+
+All variants use the same binary reward
+definition and online feedback setting.
+This allows differences in performance to
+be evaluated in relation to the exploration
+mechanism and computational overhead.
+
+
+\section{Experimental Setup}
+
+\subsection{Dataset and Preprocessing}
+
+We evaluate the contextual bandit algorithms using the UCI Covertype dataset \cite{uci_covertype}, which contains 581,012
+observations describing cartographic characteristics
+associated with seven forest-cover types. The original
+dataset contains 54 features, including 10 continuous
+cartographic variables and 44 binary indicators.
+
+Following preprocessing, the 10 continuous features
+are discretized into five quantile-based bins each,
+producing 50 binary features. These are combined with
+the original 44 binary features to obtain a
+94-dimensional contextual representation.
+
+The original class labels, ranging from 1 to 7, are
+mapped to integers from 0 to 6, corresponding to the
+seven available actions. The dataset contains no
+missing values.
+
+Each observation is treated as an online contextual
+bandit interaction. The learner receives the processed
+feature vector as context, selects one of seven actions,
+and observes a binary reward indicating whether the
+selected action matches the associated class label.
+
+\subsection{Experimental Configuration}
+
+All experiments are implemented in Python using
+PyTorch and executed in Google Colab.
+
+The primary evaluation consists of 10,000 online
+interaction rounds per run. To assess variability,
+we repeat the main experiments using three random
+seeds: 42, 123, and 2026.
+
+The NeuralBandit1 baseline uses a fixed random
+exploration probability of 0.05. The MC dropout
+variants use the same exploration probability,
+dropout probability 0.2, and 20 stochastic
+forward passes per action.
+
+The NeuralBandit2 committee contains three members
+with hidden-layer widths of 5, 25, and 50 neurons.
+Its EXP3 model-selection exploration coefficient
+is 0.1.
+
+All neural reward estimators use stochastic gradient
+descent with learning rate 0.001 and gradient
+clipping with maximum norm 1.0.
+
+\subsection{Stationary Evaluation}
+
+In the stationary setting, the rewarding action is
+determined by the original forest-cover label
+throughout the entire interaction horizon.
+
+We compare four configurations:
+NeuralBandit1, NeuralBandit2, MC dropout with
+$\alpha=0$, and MC dropout with $\alpha=1$.
+
+Each configuration is evaluated for 10,000 rounds
+across three random seeds. We report the mean
+performance and standard deviation across runs.
+
+This comparison evaluates whether uncertainty-aware
+action selection improves performance relative to
+both the fixed-exploration baseline and the
+dropout-only control.
+
+\subsection{Uncertainty-Strength Ablation}
+
+To investigate the effect of uncertainty bonuses,
+we evaluate the MC dropout extension using
+
+\begin{equation}
+\alpha \in \{0,1,3,5\}.
+\end{equation}
+
+All configurations use the same dropout probability
+and number of stochastic forward passes.
+
+The ablation study consists of 10,000 interaction
+rounds for each uncertainty coefficient using a
+single random seed.
+
+This experiment isolates the effect of increasing
+uncertainty strength on online action-selection
+performance.
+
+\subsection{Non-Stationary Evaluation}
+
+To examine adaptation under changing reward
+conditions, we introduce an abrupt synthetic
+concept shift after 5,000 interaction rounds.
+
+Before the shift, the rewarding action is the
+original class label $y_t$. After the shift,
+the rewarding action becomes
+
+\begin{equation}
+y_t' = (y_t + 1) \bmod 7.
+\label{eq:concept_shift}
+\end{equation}
+
+This transformation changes the mapping between
+contexts and rewarding actions while preserving
+the number of available actions.
+
+We evaluate NeuralBandit1, MC dropout with
+$\alpha=0$, and MC dropout with $\alpha=1$ across
+three random seeds and 10,000 interaction rounds.
+
+Performance is measured before and after the
+shift to assess whether uncertainty-aware
+exploration provides an adaptation advantage.
+
+\subsection{Evaluation Metrics}
+
+We evaluate performance using online accuracy,
+cumulative oracle regret, final-window accuracy,
+and computational runtime.
+
+Online accuracy is the proportion of rounds in
+which the selected action receives reward 1:
+
+\begin{equation}
+\mathrm{Accuracy}
+=
+\frac{1}{T}
+\sum_{t=1}^{T} r_t.
+\end{equation}
+
+Cumulative oracle regret is calculated using
+Equation~\ref{eq:regret}.
+
+Final-window accuracy measures performance over
+the last 1,000 interaction rounds and provides
+an indication of the model's behavior toward
+the end of the evaluation horizon.
+
+For the non-stationary experiment, we additionally
+report accuracy before the shift, after the shift,
+and during the first 1,000 rounds following the
+shift.
+
+We measure computational runtime in seconds to
+evaluate the overhead introduced by stochastic
+uncertainty estimation.
+
+\section{Results and Analysis}
+
+\subsection{Stationary Multi-Seed Comparison}
+
+Table~\ref{tab:stationary_results} summarizes the
+performance of the four algorithms across three
+random seeds and 10,000 online interaction rounds
+per seed.
+
+\begin{table}[t]
+\centering
+\caption{Stationary performance averaged across
+three random seeds. Accuracy and standard deviation
+are reported in percentage points. The majority
+baseline is a dataset-informed reference policy.}
+\label{tab:stationary_results}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Algorithm & Acc. & SD & Regret & Time (s) \\
+\midrule
+Majority class & \textbf{48.55} & 0.27
+               & \textbf{5145} & -- \\
+NeuralBandit1 & 42.39 & 1.91 & 5761 & 14.81 \\
+NeuralBandit2 & 41.68 & 2.70 & 5832 & 39.89 \\
+MC ($\alpha=0$) & 42.04 & 1.84 & 5796 & 119.58 \\
+MC ($\alpha=1$) & 42.05 & 1.56 & 5795 & 118.45 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Among the neural contextual bandit methods,
+NeuralBandit1 achieved the highest mean online
+accuracy of 42.39\%, corresponding to a mean
+cumulative oracle regret of 5,761. The reduced
+NeuralBandit2 committee achieved 41.68\% accuracy,
+while the MC dropout variants achieved 42.04\%
+and 42.05\% for $\alpha=0$ and $\alpha=1$,
+respectively.
+
+The difference between the uncertainty-aware
+extension and its dropout-only control was
+approximately 0.01 percentage points. This
+suggests that the uncertainty bonus did not
+produce a meaningful improvement under the
+tested conditions.
+
+Figure~\ref{fig:stationary_regret} shows the
+mean cumulative oracle regret over the
+10,000-round evaluation horizon.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]
+{multiseed_regret_with_majority.png}
+\caption{Mean cumulative oracle regret across
+three random seeds for the neural contextual
+bandit methods and dataset-informed
+majority-class baseline. Lower regret
+indicates better performance.}
+\label{fig:stationary_regret}
+\end{figure}
+
+The regret trajectories are closely aligned,
+indicating that the algorithms exhibit similar
+patterns of cumulative errors throughout online
+learning. The uncertainty-aware extension does
+not show a sustained reduction in regret relative
+to NeuralBandit1 or the dropout-only control.
+
+\subsection{Majority-Class Baseline Comparison}
+
+To assess the absolute effectiveness of the
+neural contextual bandit methods, we compare
+their performance with a dataset-informed
+majority-class policy. This reference policy
+always selects action $a=1$, corresponding to
+the most frequent forest-cover class in the
+UCI Covertype dataset \cite{uci_covertype}.
+
+For each random seed, the baseline is evaluated
+on the identical 10,000-round label sequence
+used by the neural algorithms. Its reward is
+
+\begin{equation}
+r_t^{\mathrm{maj}}
+=
+\mathbb{I}(y_t=1).
+\end{equation}
+
+The majority-class policy achieves a mean
+online accuracy of 48.55\% with a standard
+deviation of 0.27 percentage points and
+a mean cumulative oracle regret of 5,145.
+
+As shown in Table~\ref{tab:stationary_results},
+this simple policy outperforms all four neural
+contextual bandit configurations. Compared with
+NeuralBandit1, the strongest neural method,
+the majority-class baseline achieves an
+accuracy advantage of 6.16 percentage points
+and incurs 616 fewer incorrect actions over
+10,000 rounds.
+
+Figure~\ref{fig:stationary_regret} further
+illustrates this difference. The majority-class
+policy maintains lower cumulative oracle regret
+throughout most of the evaluation horizon,
+despite requiring no neural training or
+context-dependent action selection.
+
+These findings suggest that the neural
+algorithms did not sufficiently exploit
+contextual information to outperform a
+simple constant-action policy under the
+evaluated configuration and horizon.
+
+However, the majority action is selected using
+knowledge of the overall dataset's class
+distribution. The baseline therefore serves
+as a descriptive performance reference rather
+than a directly comparable online learner
+restricted to bandit feedback.
+
+\subsection{Uncertainty-Strength Ablation}
+
+To investigate the sensitivity of performance to
+uncertainty-guided exploration, we evaluate
+$\alpha \in \{0,1,3,5\}$.
+
+\begin{table}[t]
+\centering
+\caption{Uncertainty-strength ablation over
+10,000 rounds using one random seed.}
+\label{tab:ablation}
+\begin{tabular}{cc}
+\toprule
+Uncertainty coefficient $\alpha$ &
+Online accuracy (\%) \\
+\midrule
+0 & \textbf{43.37} \\
+1 & 43.06 \\
+3 & 42.12 \\
+5 & 40.83 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:ablation},
+online accuracy decreases as the uncertainty
+coefficient increases. The dropout-only
+configuration ($\alpha=0$) achieves the highest
+accuracy of 43.37\%, while the strongest
+uncertainty bonus ($\alpha=5$) achieves 40.83\%.
+
+This represents a decline of 2.54 percentage
+points across the evaluated coefficient range.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]
+{uncertainty_strength_ablation.png}
+\caption{Online accuracy as a function of
+uncertainty coefficient $\alpha$ in the
+single-seed ablation experiment.}
+\label{fig:ablation}
+\end{figure}
+
+One possible explanation is that large uncertainty
+bonuses prioritize actions with high predictive
+variability even when their expected rewards are
+low. In this setting, additional exploration may
+therefore reduce immediate reward without
+providing sufficient learning benefits to
+compensate for the cost.
+
+However, because this ablation uses a single
+random seed, the observed trend should be
+interpreted as preliminary rather than as
+evidence of a general monotonic relationship.
+
+\subsection{Non-Stationary Adaptation}
+
+We next examine performance under an abrupt
+reward-mapping shift at interaction round 5,000.
+
+Table~\ref{tab:nonstationary} summarizes
+overall accuracy, post-shift accuracy, and
+accuracy during the final 1,000 rounds.
+
+\begin{table}[t]
+\centering
+\caption{Non-stationary performance averaged
+across three random seeds.}
+\label{tab:nonstationary}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Algorithm & Overall & Post-shift & Final 1k \\
+\midrule
+NeuralBandit1 & \textbf{39.69} & 41.67 & 46.80 \\
+MC ($\alpha=0$) & 39.54 & \textbf{42.05} & 46.80 \\
+MC ($\alpha=1$) & 39.37 & 41.74 & 46.83 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+NeuralBandit1 achieved the highest overall
+accuracy of 39.69\%. The dropout-only control
+achieved the highest post-shift accuracy of
+42.05\%, while the uncertainty-aware extension
+achieved 41.74\%.
+
+The differences between the methods were small,
+and no configuration consistently outperformed
+the others across all evaluation metrics.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]
+{nonstationary_adaptation.png}
+\caption{Moving-average online accuracy around
+the synthetic concept shift at round 5,000.
+Curves are averaged across three seeds with
+$\pm 1$ standard deviation bands.}
+\label{fig:nonstationary}
+\end{figure}
+
+Figure~\ref{fig:nonstationary} illustrates
+adaptation following the change in reward
+mapping. All three algorithms experience a
+decline in moving-average accuracy immediately
+after the shift, followed by gradual recovery.
+
+The uncertainty-aware extension does not exhibit
+a clear adaptation advantage over the baseline.
+This suggests that the additional predictive
+uncertainty information did not substantially
+accelerate adaptation under the tested shift.
+
+\subsection{Computational Efficiency}
+
+The proposed extension introduces substantial
+computational overhead because it requires
+multiple stochastic forward passes during
+action selection.
+
+In the stationary multi-seed experiments,
+NeuralBandit1 required an average of 14.81
+seconds per run, compared with 118.45 seconds
+for MC dropout with $\alpha=1$.
+
+Thus, the uncertainty-aware method required
+approximately eight times the runtime of
+the NeuralBandit1 baseline.
+
+The reduced NeuralBandit2 committee required
+39.89 seconds per run, reflecting the additional
+cost of maintaining multiple neural models.
+
+Despite its higher computational cost, MC
+dropout did not demonstrate a corresponding
+improvement in accuracy or cumulative oracle
+regret. These results highlight the importance
+of evaluating uncertainty estimation not only
+in terms of predictive performance but also
+in terms of computational efficiency.
+
+\section{Discussion and Limitations}
+
+\subsection{Interpretation of Findings}
+
+The experimental results indicate that incorporating
+MC dropout-based predictive uncertainty into neural
+contextual bandit action selection does not
+necessarily improve online learning performance.
+
+Across the stationary multi-seed experiments,
+NeuralBandit1 achieved the highest mean accuracy
+of 42.39\%, compared with 42.05\% for the
+uncertainty-aware extension. The difference
+between MC dropout with $\alpha=1$ and its
+dropout-only control ($\alpha=0$) was negligible,
+suggesting that the uncertainty bonus contributed
+little additional benefit under the tested
+conditions.
+
+An additional finding is that the dataset-informed
+majority-class baseline outperformed every neural
+configuration, achieving 48.55\% mean accuracy
+compared with 42.39\% for NeuralBandit1.
+This result indicates that none of the evaluated
+neural policies surpassed a simple fixed-action
+reference within 10,000 interactions.
+
+One possible explanation is that the combination
+of partial reward feedback, limited online
+training, and an imbalanced action distribution
+makes effective contextual learning difficult.
+However, these experiments do not isolate the
+relative contributions of these factors.
+
+The comparison highlights the importance of
+including simple reference policies when
+evaluating more complex neural bandit methods.
+
+The uncertainty-strength ablation further
+illustrates the importance of appropriately
+balancing predicted reward and uncertainty.
+Increasing $\alpha$ from 0 to 5 reduced
+online accuracy from 43.37\% to 40.83\%.
+One possible explanation is that the uncertainty
+bonus encouraged the selection of actions with
+high predictive variability but low expected
+reward, increasing exploration costs without
+sufficient improvement in subsequent learning.
+
+The non-stationary experiments similarly revealed
+no consistent advantage from uncertainty-aware
+exploration. Although all methods recovered
+gradually after the synthetic reward-mapping
+shift, MC dropout with $\alpha=1$ did not
+demonstrate faster adaptation than the
+fixed-exploration baseline.
+
+These findings suggest that predictive uncertainty
+alone is insufficient to guarantee effective
+exploration. Although MC dropout provides a
+practical approximation to Bayesian predictive
+uncertainty \cite{gal2016dropout}, the usefulness
+of uncertainty-guided action selection depends
+on whether uncertainty estimates reliably
+identify actions for which additional feedback
+would improve future decisions.
+
+\subsection{Limitations}
+
+Several limitations affect the interpretation
+and generalizability of these findings.
+
+First, the study uses a reduced-scale
+implementation of the Neural Networks Committee
+proposed by Allesiardo et al.
+\cite{allesiardo2014committee}.
+The three-member configuration and implementation
+modifications prevent direct numerical comparison
+with the original paper's reported results.
+
+Second, the primary experiments use only three
+random seeds. Although this provides an initial
+measure of variability, the number of repetitions
+is insufficient to establish statistically
+significant performance differences.
+
+Third, MC dropout provides an approximate measure
+of predictive uncertainty rather than a calibrated
+posterior distribution \cite{gal2016dropout}.
+Predictive variability may therefore fail to
+reflect the true value of exploring a particular
+action.
+
+Fourth, the experiments are limited to the UCI
+Covertype dataset \cite{uci_covertype} and a
+horizon of 10,000 interactions. The results may
+differ for other contextual bandit benchmarks,
+longer horizons, or alternative neural
+architectures.
+
+Fifth, the non-stationary experiment uses an
+artificial shift in the rewarding action rather
+than a naturally occurring distribution change.
+Consequently, the observed adaptation behavior
+may not generalize to real-world non-stationary
+environments.
+
+Finally, the majority-class benchmark uses
+knowledge of the full dataset's class
+distribution to select a fixed action.
+Although it provides an informative reference
+for absolute performance, it does not operate
+under the same information constraints as
+the neural contextual bandit algorithms.
+A stronger comparison would additionally
+include a constant-action policy learned
+online using only bandit feedback.
+
+\subsection{Future Directions}
+
+Future work could investigate alternative
+uncertainty estimation methods, including
+Bayesian neural networks, ensembles, and
+neural upper-confidence-bound algorithms.
+
+Additional experiments could evaluate adaptive
+uncertainty coefficients, allowing exploration
+strength to change over time rather than
+remaining fixed.
+
+Expanding the evaluation to additional datasets,
+longer interaction horizons, and more random
+seeds would provide stronger evidence about
+the generalizability of the findings.
+
+Finally, reducing the computational overhead
+of uncertainty estimation may improve the
+practical feasibility of uncertainty-aware
+neural contextual bandits in real-time
+decision-making applications.
+
+\section{Conclusion}
+
+This study investigated whether Monte Carlo dropout-based
+uncertainty estimation could improve exploration and
+learning performance in neural contextual bandits.
+Building on the Neural Networks Committee framework
+\cite{allesiardo2014committee}, we implemented
+NeuralBandit1, a reduced-scale NeuralBandit2
+committee, and an uncertainty-aware extension
+incorporating predictive variability into action
+selection.
+
+Among the evaluated neural methods,
+NeuralBandit1 achieved the highest mean
+stationary accuracy of 42.39\%, compared
+with 42.05\% for the uncertainty-aware
+extension. Increasing the
+uncertainty coefficient reduced accuracy in
+the single-seed ablation, while non-stationary
+experiments revealed no consistent improvement
+in adaptation following an abrupt reward shift.
+
+Moreover, a dataset-informed majority-class
+policy achieved 48.55\% mean accuracy,
+outperforming all neural configurations.
+This finding underscores the importance
+of evaluating complex online learning
+methods against simple reference policies,
+particularly on imbalanced datasets.
+
+Furthermore, MC dropout introduced substantial
+computational overhead, requiring approximately
+eight times the runtime of the NeuralBandit1
+baseline without a corresponding performance
+improvement.
+
+These findings suggest that incorporating
+predictive uncertainty into neural contextual
+bandit action selection does not inherently
+produce more effective exploration. Future
+improvements may require better-calibrated
+uncertainty estimates, adaptive exploration
+strategies, and more computationally efficient
+methods.
+
+Overall, this work highlights the importance
+of evaluating uncertainty-aware learning
+methods through both predictive performance
+and computational cost.
+
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
+
